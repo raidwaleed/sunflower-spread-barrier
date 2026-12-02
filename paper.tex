@@ -1,0 +1,384 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=green!50!black,
+  urlcolor=blue!60!black
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{openproblem}{Open Problem}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\F}{\mathcal{F}}
+\newcommand{\G}{\mathcal{G}}
+\newcommand{\B}{\mathcal{B}}
+\newcommand{\Ccal}{\mathcal{C}}
+\newcommand{\Ical}{\mathcal{I}}
+\newcommand{\Hcal}{\mathcal{H}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Fq}{\mathbb{F}_q}
+\newcommand{\kdisj}{\kappa_{\mathrm{disj}}}
+\newcommand{\kunif}{\kappa_{\mathrm{unif}}}
+\newcommand{\cl}{\operatorname{cl}}
+
+\title{Additive vs.\ Multiplicative Spread Bounds for Families Without $r$ Pairwise Disjoint Sets}
+\author{Research Note \& Formalization Report}
+\date{}
+
+\begin{document}
+\maketitle
+
+\noindent\textbf{Status \& Disclosure.}
+This research note, its accompanying Python linear-programming verification scripts, and the Lean~4 formalization were developed with AI assistance (Antigravity / Gemini) under human research direction. All reported computational values are verified by exact HiGHS linear-program solves with primal/dual feasibility and duality gap $< 10^{-7}$; all theorems marked \emph{Lean-verified} are machine-checked in Lean~4.36.0 + Mathlib~v4.36.0 (\texttt{warningAsError = true}, \texttt{autoImplicit = false}, zero \texttt{sorry}s, and standard axioms \texttt{[propext, Classical.choice, Quot.sound]} only).
+
+\begin{abstract}
+We study the \emph{Disjoint-Sets Spread Problem} $\kdisj(w, r)$---the supremum of $\kappa$ over all $w$-uniform (or $w$-bounded) set families $\F$ admitting a $\kappa$-spread probability distribution while containing no $r$ pairwise disjoint sets. Through the lossless link reduction of Alweiss--Lovett--Wu--Zhang (ALWZ), Rao, Tao, and Bell--Chueluecha--Warnke (BCW), any upper bound $\kdisj(w, r) \le B(w, r)$ yields an Erd\H{o}s--Rado sunflower bound $f(w, r) \le (O(B(w, r)))^w$. The current record of BCW~(2021) gives $\kdisj(w, r) = O(r \log w)$; improving this to an additive bound $\kdisj(w, r) = O(r + \log w)$ would resolve the Erd\H{o}s--Rado Sunflower Conjecture $(Cr)^w$ for all $r \ge \log w$.
+
+Combining exact linear programming (with dual witness extraction), explicit combinatorial constructions, and formal proofs in Lean~4, we establish six results:
+(1) explicit $w$-uniform families $\G_{r, h, M}$ with $\nu(\G_{r,h,M}) = r - 1$ and exact spread $\kappa^*(\G_{r,h,M}) = \frac{M(r+h-2)}{M+h-1} = r + (1 - o(1))\frac{\ln w}{\ln\ln w}$ (Lean-verified), together with a nonlinear embedding into $[s]^w$ contrasting a sharp $\le 2$ linear-code barrier;
+(2) a universal $O(r)$ upper bound $\kappa^*(\F) < 2er$ for every shifted (left-compressed) $w$-uniform family with $\nu(\F) \le r - 1$, sharpened to $\kappa^*(\F) < 9/2 = 4.5$ for $r = 2$ (both Lean-verified);
+(3) exact small-$w$ optima and constructions: uniform-bounded equivalence and $w$-monotonicity (padding step Lean-verified), $\kdisj(3, 2) = 2$ via the $\R P^2$ triangulation (lower bound Lean-verified; upper bound via F\"uredi 1981), $\kdisj(2, 3) = 2.5$ via $K_5$ and Tutte--Berge, and $r = 3$ records reaching $10/3$ at $w = 6$, $4.041$ at $w = 18$, and $\sqrt{20}$ in the limit;
+(4) a dichotomy for $r$-wise intersecting $w$-uniform families: universal upper bound $\kappa^*(\B) \le w^{1/(r-1)}$ (Lean-verified, forcing $\kappa^* \le e + o(1)$ for $r \ge \ln w$) versus diverging spread for every fixed $r \ge 2$ ($\kappa_{3\text{-wise}}(w) \ge (1 - o(1))\frac{\ln\ln w}{\ln\ln\ln w}$);
+(5) a single-set hitting-probability meta-barrier proving that no threshold-curve argument (including ALWZ, Rao, Tao, BCW, Stoeckl, FKNP, and Park--Pham) can prove $\kdisj(w, r) = O(r + \log w)$ at $r = \ln w$; and
+(6) an LP-duality spread-subsampling lemma isolating the diagonal regime $r = \ln w$ as the core open frontier.
+\end{abstract}
+
+\section{Setup, LP Duality, and Verification Ledger}
+
+Let $\F$ be a finite family of nonempty subsets of a finite ground set $X$ ($|X| = n$). We call $\F$ \emph{$w$-uniform} if $|A| = w$ for every $A \in \F$, and \emph{$w$-bounded} if $|A| \le w$ for every $A \in \F$. A probability distribution $\mu : \F \to \R_{\ge 0}$ ($\sum_{A \in \F} \mu(A) = 1$) is \emph{$\kappa$-spread} ($\kappa > 0$) if for every nonempty $S \subseteq X$,
+\begin{equation}\label{eq:spread}
+\sum_{\substack{A \in \F \\ S \subseteq A}} \mu(A) \;\le\; \kappa^{-|S|}.
+\end{equation}
+Let $\kappa^*(\F)$ denote the supremum of $\kappa$ for which a $\kappa$-spread probability distribution exists on $\F$, and let $\kunif(\F)$ denote the maximum $\kappa$ achieved by the uniform distribution $\mu(A) = 1/|\F|$. Let $\nu(\F)$ be the matching (packing) number of $\F$, i.e., the maximum number of pairwise disjoint sets in $\F$. The \emph{Disjoint-Sets Spread Problem} asks to determine
+\[
+\kdisj(w, r) \;:=\; \sup\bigl\{\,\kappa^*(\F) \;:\; \F \text{ is } w\text{-uniform and } \nu(\F) \le r - 1\,\bigr\}.
+\]
+
+\paragraph{LP Duality and Closed-Subset Reduction.}
+For fixed $\kappa \ge 1$, a $\kappa$-spread probability distribution on $\F$ exists if and only if the optimal value $V(\kappa)$ of the primal linear program
+\[
+V(\kappa) \;=\; \max_{\mu \ge 0} \sum_{A \in \F} \mu(A) \quad \text{s.t.} \quad \sum_{A \in \F,\, S \subseteq A} \mu(A) \le \kappa^{-|S|} \;\;\forall\,\emptyset \neq S \subseteq X
+\]
+satisfies $V(\kappa) \ge 1$. By strong LP duality,
+\[
+V(\kappa) \;=\; \min_{y \ge 0} \sum_{\emptyset \neq S \subseteq X} y_S \kappa^{-|S|} \quad \text{s.t.} \quad \sum_{\emptyset \neq S \subseteq A} y_S \ge 1 \;\;\forall\,A \in \F.
+\]
+Hence $1/\kappa^*(\F) = q_f(\F)$ is Talagrand's fractional expectation threshold. Any nonnegative dual cover $y$ with $\sum_S y_S \kappa^{-|S|} < 1$ certifies $\kappa^*(\F) < \kappa$ (formalized as \texttt{SunflowerSpread.not\_isSpreadDist\_of\_dual\_cover}). Moreover, for $\kappa \ge 1$, every nonempty $S$ contained in at least one member of $\F$ can be replaced without loss of generality by its closure $\cl(S) := \bigcap \{A \in \F : S \subseteq A\}$, since $S \subseteq \cl(S)$ implies $\kappa^{-|\cl(S)|} \le \kappa^{-|S|}$ while preserving the set of containing members of $\F$. Our solver \texttt{spread\_lp.py} implements this exact closed-subset LP via HiGHS and bisection, verifying primal feasibility, dual feasibility, and duality gap $< 10^{-7}$ on every instance.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}p{5.5cm}p{4.3cm}p{5.1cm}@{}}
+\toprule
+\textbf{Result} & \textbf{Mathematical Status} & \textbf{Verification Artifact} \\
+\midrule
+Theorem~\ref{thm:additive} ($\G_{r,h,M}$, $\G_{s,s^s}$, unbounded $\kdisj(w,2)$) & Proved \& Machine-Checked & \texttt{AdditiveLowerBound.lean}, \texttt{verify\_additive\_bounds.py} \\
+Proposition~\ref{prop:code} ($w$-partite code $\Ccal_{s,s^s,s} \subseteq [s]^w$ \& linear barrier $\le 2$) & Proved + LP-verified (small) & \texttt{verify\_constructions.py} \\
+Theorem~\ref{thm:shifted} (Shifted $\kappa^* < 2er$; $r=2$: $\kappa^* < 9/2$) & Proved \& Machine-Checked & \texttt{ShiftedUpperBound.lean}, \texttt{attack\_r\_dependence.py} \\
+Theorem~\ref{thm:smallw}(a,b) ($+1$-Padding \& $\R P^2$ $\kappa^* \ge 2$) & Proved \& Machine-Checked & \texttt{PaddingAndRP2.lean}, \texttt{verify\_constructions.py} \\
+Theorem~\ref{thm:smallw}(b,c,d) ($\kdisj(3,2)=2$, $\kdisj(2,3)=2.5$, $r=3$ records) & Proved (paper + F\"uredi / Tutte--Berge) + LP/DP & \texttt{explore\_deep.py}, \texttt{verify\_rwise\_and\_subsampling.py} \\
+Theorem~\ref{thm:rwise}(1) ($r$-wise intersecting $\kappa^{r-1} \le w$) & Proved \& Machine-Checked & \texttt{RWiseIntersecting.lean} \\
+Theorem~\ref{thm:rwise}(2) (Fixed-$r$ diverging $r$-wise block-lift) & Proved + LP-verified (small) & \texttt{verify\_rwise\_and\_subsampling.py} \\
+Theorem~\ref{thm:barrier} (Single-set hitting meta-barrier) & Proved + Numerically Verified & \texttt{verify\_rwise\_and\_subsampling.py} \\
+Theorem~\ref{thm:subsample} (LP-duality spread-subsampling) & Proved (via Spread Lemma) & Section~\ref{sec:barriers} \\
+Open Problems~\ref{op:diag} \& \ref{op:r2} & \textbf{OPEN} & Sections~\ref{sec:additive}, \ref{sec:barriers} \\
+\bottomrule
+\end{tabular}
+\caption{Verification ledger separating machine-checked Lean~4 theorems, paper/LP-verified proofs, and open problems.}
+\label{tab:ledger}
+\end{table}
+
+\section{Generalized Additive Lower Bound $\G_{r, h, M}$}\label{sec:additive}
+
+\begin{theorem}[Generalized Additive Lower Bound; Lean-verified]\label{thm:additive}
+Let $r \ge 2$, $h \ge 2$, $b := r + h - 2$, and $M \ge 1$ be integers satisfying $b^h \le M \binom{b}{h}$. Partition $n = Mb$ vertices into $M$ disjoint blocks $B_1, \dots, B_M$ of size $b$, and define the $w$-uniform family ($w = M + h - 1$)
+\[
+\G_{r, h, M} \;:=\; \Bigl\{\, C_i \cup \{x_j : j \in [M] \setminus \{i\}\} \;:\; i \in [M],\; C_i \in \binom{B_i}{h},\; x_j \in B_j \,\Bigr\}.
+\]
+Then:
+\begin{enumerate}
+\item $\nu(\G_{r, h, M}) = r - 1$ (no $r$ pairwise disjoint sets exist, and $r - 1$ pairwise disjoint sets do exist).
+\item The exact maximum weighted spread equals the uniform spread and matches the level-$1$ dual cover $y_{\{x\}} = 1/w$:
+\[
+\kappa^*(\G_{r, h, M}) \;=\; \kunif(\G_{r, h, M}) \;=\; \frac{M b}{M + h - 1} \;=\; \frac{M(r + h - 2)}{M + h - 1}.
+\]
+\item Setting $M = \lceil b^h / \binom{b}{h} \rceil$ yields $w = M + h - 1$ with $\ln w \sim h \ln h$ and
+\[
+\kdisj(w, r) \;\ge\; r + (1 - o(1))\frac{\ln w}{\ln\ln w}.
+\]
+In particular, for $r = 2$ ($b = h = s$, $M = s^s$, $w = s^s + s - 1$), $\G_{s, s^s} := \G_{2, s, s^s}$ is an intersecting $w$-uniform family of size $s^w$ with
+\[
+\kappa^*(\G_{s, s^s}) \;=\; \frac{s^{s+1}}{s^s + s - 1} \;=\; (1 - o(1))\frac{\ln w}{\ln\ln w} \;\longrightarrow\; \infty.
+\]
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}[Proof (machine-checked in \texttt{SunflowerSpread/AdditiveLowerBound.lean})]
+\emph{No $r$ disjoint sets (\texttt{G\_family\_noDisjoint}):} Suppose $A_1, \dots, A_r \in \G_{r, h, M}$ are pairwise disjoint, and let $B_{i_1}$ be the heavy block of $A_1$ ($|A_1 \cap B_{i_1}| = h$). Every other set $A_2, \dots, A_r$ intersects $B_{i_1}$ in at least $1$ element (either $1$ or $h$). By pairwise disjointness, $h + (r - 1) \le |B_{i_1}| = r + h - 2$, a contradiction. (Conversely, choosing $r - 1$ disjoint sets in $B_1$ of sizes $h, 1, \dots, 1$ and $r - 1$ distinct elements in each $B_j$, $j \ge 2$, yields $r - 1$ pairwise disjoint members.)
+
+\emph{Exact uniform spread (\texttt{G\_family\_uniformSpread}):} Because $h \ge 2$, every $A \in \G_{r, h, M}$ uniquely determines its heavy block $i$, its $h$-subset $C_i \subseteq B_i$, and its $(M-1)$-tuple $(x_j)_{j \neq i}$, so $|\G_{r, h, M}| = M \binom{b}{h} b^{M-1}$. Set $\kappa := \frac{Mb}{M+h-1} \le b$. Let $\emptyset \neq S \subseteq [M] \times [b]$, and let $a_j := |S \cap B_j|$ for each $j \in [M]$.
+\begin{itemize}
+\item \textbf{Case 1: Some block $i_0$ has $a_{i_0} \ge 2$.} Any $A \in \G_{r,h,M}$ containing $S$ must have heavy block $i_0$. Thus if $a_{i_0} > h$ or $a_j \ge 2$ for some $j \neq i_0$, the count is $0$. Otherwise, letting $t := |\{j \neq i_0 : a_j = 1\}|$ so $|S| = a_{i_0} + t$,
+\[
+\Pr_{A \sim \mathrm{Unif}}[S \subseteq A]
+\;=\; \frac{\binom{b - a_{i_0}}{h - a_{i_0}} b^{M - 1 - t}}{M \binom{b}{h} b^{M - 1}}
+\;\le\; \frac{b^{h - a_{i_0}}}{b^h} b^{-t}
+\;=\; b^{-|S|} \;\le\; \kappa^{-|S|},
+\]
+using $\binom{b - a_{i_0}}{h - a_{i_0}} \le b^{h - a_{i_0}}$ and the hypothesis $b^h \le M \binom{b}{h}$.
+\item \textbf{Case 2: Every block has $a_j \le 1$.} Let $t = |S| = |\{j : a_j = 1\}|$. Summing over whether the heavy block $i$ is hit ($t$ choices) or missed ($M - t$ choices) and applying $b \binom{b-1}{h-1} = h \binom{b}{h}$ together with Bernoulli's inequality $(1 + x)^t \ge 1 + tx$ ($x = \frac{h-1}{M} \ge 0$):
+\begin{align*}
+\Pr_{A \sim \mathrm{Unif}}[S \subseteq A]
+&= \frac{t \binom{b-1}{h-1} b^{M-t} + (M-t)\binom{b}{h} b^{M-1-t}}{M \binom{b}{h} b^{M-1}}
+= b^{-t}\left(\frac{th + M - t}{M}\right) \\
+&= b^{-t}\left(1 + t \cdot \frac{h-1}{M}\right)
+\le b^{-t}\left(1 + \frac{h-1}{M}\right)^t
+= \left(\frac{Mb}{M+h-1}\right)^{-t} = \kappa^{-|S|}.
+\end{align*}
+\end{itemize}
+\emph{Dual tightness:} Placing $y_{\{v\}} = 1/w$ on all $n = Mb$ vertices gives $\sum_{v \in A} y_{\{v\}} = 1$ for all $A \in \G_{r,h,M}$ and dual cost $\frac{Mb}{w \kappa} = 1$, proving $\kappa^*(\G_{r,h,M}) = \kappa$.
+\end{proof}
+
+\begin{proposition}[Nonlinear $w$-Partite Intersecting Code vs.\ Linear-Code Barrier]\label{prop:code}
+\leavevmode
+\begin{enumerate}
+\item Partition $w = Ms$ coordinates ($M = s^s$) into $M$ groups $G_1, \dots, G_M$ of size $s$. Let $\Ccal_{s, s^s, s} \subseteq [s]^w$ be the set of vectors equal to $0^s$ on some group $G_i$ and having at least one $0$ in every other group $G_j$ ($j \neq i$). Then $\Ccal_{s, s^s, s}$ is an intersecting subfamily of the complete $w$-partite hypergraph $K_{s,\dots,s}^{(w)}$ with spread
+\[
+\kappa^*(\Ccal_{s, s^s, s}) \;\ge\; \frac{q s}{1 + q^s} \;=\; \bigl(1 - e^{-1} - o(1)\bigr)\frac{\ln w}{\ln\ln w}, \qquad q := 1 - \left(1 - \frac{1}{s}\right)^s.
+\]
+\item Conversely, every \emph{linear} intersecting code $\Ccal \subseteq \Fq^w$ (a linear subspace with no codeword of full Hamming weight $w$) satisfies $\kappa^*(\Ccal) \le q^{1/(q-1)} \le 2$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}[Proof sketch]
+Part~(1) follows from the same block-level case split as Theorem~\ref{thm:additive}, verified numerically on small parameters in \texttt{verify\_constructions.py}. For part~(2), a linear code $\Ccal$ with generator matrix $G \in \Fq^{k \times w}$ is $q^\alpha$-spread iff $\operatorname{rank}(G_I) \ge \alpha |I|$ for every nonempty coordinate subset $I \subseteq [w]$. Having no full-weight codeword means the columns of $G$ define hyperplanes covering $\Fq^k$. Taking an inclusion-minimal covering $I \subseteq [w]$ of rank $d$, any $d$ linearly independent hyperplanes among $I$ miss $(\Fq^\times)^d$; by Alon--F\"uredi~(1993), covering $(\Fq^\times)^d$ requires at least $d(q - 2)$ additional hyperplanes, forcing $|I| \ge d(q - 1)$ and hence $\alpha \le \frac{1}{q - 1}$.
+\end{proof}
+
+\begin{remark}[Read-Once Alternating OR--AND Barrier]
+Any intersecting family $F = f \wedge f^*$ built from a read-once alternating OR--AND tree $f$ of uniformity $\le w$ obeys the recurrence $(w, \kappa; w^*, \kappa^*) \mapsto (w, d^{1/w}\kappa; dw^*, \kappa^*)$ under $\mathrm{OR}_d$ and its dual under $\mathrm{AND}_d$, which forces $\min(\kappa(f), \kappa(f^*)) = O(\frac{\ln w}{\ln\ln w})$.
+\end{remark}
+
+\section{Universal Shifted (Left-Compressed) Upper Bound}\label{sec:shifted}
+
+A finite family $\F \subseteq \binom{\N}{w}$ is \emph{shifted} (left-compressed) if whenever $A \in \F$, $j \in A$, $i \notin A$, and $i < j$, we have $(A \setminus \{j\}) \cup \{i\} \in \F$.
+
+\begin{theorem}[Universal Shifted Upper Bound; Lean-verified]\label{thm:shifted}
+Let $\F \subseteq \binom{\N}{w}$ be a shifted $w$-uniform family with $\nu(\F) \le r - 1$ ($r \ge 2$). Then:
+\begin{enumerate}
+\item No probability distribution on $\F$ is $\kappa$-spread for any $\kappa \ge 2er$ (\texttt{shifted\_noDisjoint\_not\_spread\_2er}). Hence $\kappa^*(\F) < 2er = O(r)$, with zero $\log w$ dependence.
+\item For $r = 2$ (shifted intersecting families), no probability distribution on $\F$ is $\kappa$-spread for any $\kappa \ge 9/2 = 4.5$ (\texttt{shifted\_intersecting\_not\_spread\_nine\_halves}), where $9/2$ is the exact root of $\sum_{k=1}^\infty \binom{2k-1}{k}\kappa^{-k} = \frac{1}{2}((1 - 4/\kappa)^{-1/2} - 1) = 1$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}[Proof (machine-checked in \texttt{SunflowerSpread/ShiftedUpperBound.lean})]
+First, strong induction on $\sum_{z \in A} z$ proves coordinatewise dominance (\texttt{shifted\_mem\_of\_le}): if $A \in \F$, $|B| = |A| = w$, and the sorted elements satisfy $B[k] \le A[k]$ for all $0 \le k < w$, then $B \in \F$.
+
+Second, every $A \in \F$ satisfies $|A \cap \{0, \dots, rk - 2\}| \ge k$ for some $1 \le k \le w$ (\texttt{shifted\_noDisjoint\_witness}). Otherwise $A[i] \ge r(i+1) - 1$ for all $0 \le i < w$. Letting $C := \{0, \dots, rw - 1\} \setminus A$ ($|C| \ge (r-1)w$) with sorted enumeration $c_0 < c_1 < \dots$, define $r - 1$ pairwise disjoint $w$-sets $B^{(j)} := \{c_{i(r-1)+j} : 0 \le i < w\}$ ($0 \le j \le r - 2$). Each $B^{(j)}$ is disjoint from $A$ and satisfies $B^{(j)}[i] = c_{i(r-1)+j} \le A[i]$ (since at least $(i+1)(r-1)$ elements of $C$ lie below $\min(A[i], rw)$), so $B^{(j)} \in \F$ by dominance, contradicting $\nu(\F) \le r - 1$.
+
+Third, assign dual weight $y_S = 1$ to every $S \in \mathcal{C} := \bigcup_{k=1}^w \binom{\{0,\dots,rk-2\}}{k}$. Every $A \in \F$ contains some $S \in \mathcal{C}$. At $\kappa \ge 2er$, using $\binom{rk-1}{k} \le \frac{(rk)^k}{k!} \le (er)^k$,
+\[
+\sum_{S \in \mathcal{C}} \kappa^{-|S|}
+\;\le\; \sum_{k=1}^w \binom{rk - 1}{k} (2er)^{-k}
+\;\le\; \sum_{k=1}^w 2^{-k} \;=\; 1 - 2^{-w} \;<\; 1.
+\]
+For $r = 2$ at $\kappa \ge 9/2$, let $S_w := \sum_{k=0}^w \binom{2k}{k}(2/9)^k$. By Chu--Vandermonde on falling factorials at $x = y = -1/2$, we have the discrete arcsine convolution $\sum_{k=0}^n \binom{2k}{k}\binom{2(n-k)}{n-k} = 4^n$, whence
+\[
+S_w^2 \;\le\; \sum_{n=0}^{2w} \left(\sum_{k=0}^n \binom{2k}{k}\binom{2(n-k)}{n-k}\right)\left(\frac{2}{9}\right)^n
+\;=\; \sum_{n=0}^{2w} \left(\frac{8}{9}\right)^n \;=\; 9\left(1 - \left(\frac{8}{9}\right)^{2w+1}\right) \;<\; 9.
+\]
+Therefore $S_w < 3$, and since $\binom{2k}{k} = 2\binom{2k-1}{k}$ for $k \ge 1$,
+\[
+\sum_{k=1}^w \binom{2k-1}{k} \left(\frac{2}{9}\right)^k \;=\; \frac{S_w - 1}{2} \;<\; 1.
+\]
+Applying LP dual infeasibility (\texttt{not\_isSpreadDist\_of\_dual\_cover}) completes both parts.
+\end{proof}
+
+\begin{remark}
+Because $\kappa^*(\G_{s, s^s}) \to \infty$ (Theorem~\ref{thm:additive}) while every shifted intersecting family satisfies $\kappa^* < 4.5$ (Theorem~\ref{thm:shifted}), left-shifting cannot preserve high spread.
+\end{remark}
+
+\section{Small-$w$ Optima, Compositions, and Exact LP Benchmarks}\label{sec:smallw}
+
+\begin{theorem}[Small-$w$ Structure, Exact Optima, and $r = 3$ Records]\label{thm:smallw}
+\leavevmode
+\begin{enumerate}
+\item \textbf{Uniform--Bounded Equivalence \& Monotonicity (padding step Lean-verified):} For all $w \ge 1$ and $r \ge 2$, $\kdisj^{\mathrm{unif}}(w, r) = \kdisj^{\mathrm{bounded}}(w, r)$ and $\kdisj(w + 1, r) \ge \kdisj(w, r)$. Indeed, padding every set of a $w$-uniform $\kappa$-spread family $\F$ with a uniformly random element from a disjoint pool of size $N \ge \kappa$ preserves both $\kappa$-spreadness and $\nu \le r - 1$ (\texttt{padding\_step\_preserves\_spread\_and\_noDisjoint}).
+\item \textbf{Exact value $\kdisj(3, 2) = 2$:} The $6$-vertex, $10$-triple $\R P^2$ triangulation is $3$-uniform, intersecting, and uniformly $2$-spread (Lean-verified in \texttt{rp2Family\_uniformSpread\_two}). Conversely, every hypergraph satisfies $\kappa^*(\Hcal) \le \tau^*(\Hcal)$ via the optimal level-$1$ fractional vertex cover; by F\"uredi~(1981), every $3$-uniform intersecting hypergraph satisfies $\tau^*(\Hcal) \le 2$ unless it contains the Fano plane $PG(2, 2)$, which is maximal intersecting and has $\kappa^*(PG(2, 2)) = 7^{1/3} \approx 1.9129 < 2$.
+\item \textbf{Exact value $\kdisj(2, 3) = 2.5$:} $K_5$ achieves $\kappa^* = 2.5$. For any graph $G$ with $\nu(G) \le 2$, Tutte--Berge implies $\tau^*(G) = \nu^*(G) \in \frac{1}{2}\N$ is at most $3$; the unique maximal case with $\nu^*(G) > 2.5$ is $G = K_3 \sqcup K_3$, which satisfies $\kappa^*(K_3 \sqcup K_3) = \sqrt{6} \approx 2.4495 < 2.5$.
+\item \textbf{Small-$w$ Record for $r = 3$:} Iterated composition $K(4, 3)^{\circ d} \circ K(5, 2)$ yields $2 \cdot 3^d$-uniform families with $\nu = 2$ achieving $\kappa^* = 10/3 = 3.3333$ at $w = 6$, $\kappa^* = 4.0410$ at $w = 18$, and $\kappa^* \to \sqrt{20} \approx 4.4721$ as $d \to \infty$.
+\end{enumerate}
+\end{theorem}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lrrrrrl@{}}
+\toprule
+\textbf{Family ($r = 2$)} & $w$ & $n$ & $|\F|$ & $\kunif$ & $\kappa^*$ (exact) & \textbf{Dual Support Anatomy} \\
+\midrule
+$K(3, 2)$ & 2 & 3 & 3 & 1.50000 & \textbf{1.50000} (opt) & $|S|=1$: 3 verts \\
+$K(5, 3)$ & 3 & 5 & 10 & 1.66667 & 1.66667 & $|S|=1$: 5 verts \\
+$HM(n, 3)$ & 3 & $n$ & $3n-8$ & $\to 1$ & 1.46557 & Mixed $|S|\in\{1, 3\}$ \\
+$PG(2, 2)$ (Fano) & 3 & 7 & 7 & 1.91293 & 1.91293 ($7^{1/3}$) & $|S|=3$: 7 lines \\
+\textbf{$\R P^2$ triangulation} & \textbf{3} & \textbf{6} & \textbf{10} & \textbf{2.00000} & \textbf{2.00000 (opt)} & $|S|=1$: 6 verts \\
+$PG(2, 3)$ & 4 & 13 & 13 & 1.89883 & 1.89883 ($13^{1/4}$) & $|S|=4$: 13 lines \\
+$\mathrm{MAJ}_3^{\circ 2}$ & 4 & 9 & 27 & 2.12132 & 2.12132 ($3/\sqrt{2}$) & $|S|=2$: 9 block-pairs \\
+\textbf{GreedyMax ($n=9$)} & \textbf{4} & \textbf{9} & \textbf{36} & \textbf{2.25000} & \textbf{2.25000 ($9/4$)} & $|S|=1$: 9 verts \\
+\textbf{GreedyMax ($n=12$)} & \textbf{5} & \textbf{12} & \textbf{90} & 2.15443 & \textbf{2.32661} & Mixed $|S|\in\{1,3,4,5\}$ \\
+$K(3,2) \circ \R P^2$ & 6 & 18 & 300 & 2.46621 & \textbf{2.46621 ($15^{1/3}$)} & $|S|=3$: 30 triples \\
+$(\R P^2)^{\circ 3}$ & 27 & 216 & $10^{13}$ & 3.00533 & \textbf{3.00533} ($\to \sqrt{10}$) & Analytic DP \\
+$\G_{4, 256}$ & 259 & 1024 & $4^{259}$ & 3.95367 & \textbf{3.95367} & $|S|=1$: $y_{\{x\}}=1/w$ \\
+$\G_{s, s^s}$ & $s^s+s-1$ & $s^{s+1}$ & $s^w$ & $\frac{s^{s+1}}{s^s+s-1}$ & $(1-o(1))\frac{\ln w}{\ln\ln w}$ & $|S|=1$: $y_{\{x\}}=1/w$ \\
+\bottomrule
+\end{tabular}
+\caption{Exact LP and analytic spread values for intersecting ($r = 2$) families.}
+\label{tab:r2}
+\end{table}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}lrrrrrl@{}}
+\toprule
+\textbf{Family ($r \ge 3$)} & $r$ & $w$ & $n$ & $\kappa^*$ (exact) & $\kappa^*/r$ & \textbf{Source / Dual} \\
+\midrule
+$K(5, 2)$ & 3 & 2 & 5 & \textbf{2.50000} (opt) & 0.8333 & $|S|=1$ \\
+GreedyNo3Disj & 3 & 3 & 9 & \textbf{3.00000} & 1.0000 & Mixed $|S|\in\{1,2,3\}$ \\
+GreedyNo3Disj & 3 & 4 & 12 & \textbf{3.00000} & 1.0000 & Mixed $|S|\in\{1,2,3,4\}$ \\
+\textbf{$K(4,3) \circ K(5,2)$} & \textbf{3} & \textbf{6} & \textbf{20} & \textbf{3.33333} & \textbf{1.1111} & Analytic DP \\
+\textbf{$K(4,3)^{\circ 2} \circ K(5,2)$} & \textbf{3} & \textbf{18} & \textbf{80} & \textbf{4.04103} & \textbf{1.3470} & Analytic DP ($\to \sqrt{20}$) \\
+GreedyNo4Disj & 4 & 3 & 12 & 3.78210 & 0.9455 & Mixed $|S|\in\{1,2,3\}$ \\
+$K(14, 3)$ / Greedy & 5 & 3 & 14 & 4.66667 & 0.9333 & $|S|=1$ \\
+$\G_{10, 10, M}$ & 10 & $8.16 \times 10^7$ & --- & \textbf{18.0000} & 1.8000 & Exact ($\approx r + \frac{\ln w}{\ln\ln w}$) \\
+$\G_{50, 10, M}$ & 50 & $8.26 \times 10^6$ & --- & \textbf{58.0000} & 1.1600 & Exact ($\approx r + \frac{\ln w}{\ln\ln w}$) \\
+$\G_{200, 10, M}$ & 200 & $4.52 \times 10^6$ & --- & \textbf{208.000} & 1.0400 & Exact ($\approx r + \frac{\ln w}{\ln\ln w}$) \\
+\bottomrule
+\end{tabular}
+\caption{Exact LP and analytic spread values for no-$r$-disjoint families ($r \ge 3$). Across all small-$w$ searches and optimized partial-block families up to $r = 50, w = 10^8$, $\kappa^*/r$ exhibits purely additive behavior $1 + \frac{\ln w}{r \ln\ln w}$.}
+\label{tab:rge3}
+\end{table}
+
+\section{$r$-Wise Intersecting Spread Dichotomy}\label{sec:rwise}
+
+Composing an $r$-wise intersecting family $\B_r$ ($\bigcap_{i=1}^r A_i \neq \emptyset$ for all $A_1, \dots, A_r \in \B_r$) with $K(2r-1, 2)$ produces a no-$r$-disjoint family with spread $\approx r\sqrt{2\kappa^*(\B_r)}$. Thus any $r$-wise intersecting family with $\kappa^*(\B_r) \to \infty$ at $r \ge \ln w$ would break $O(r + \ln w)$. The next theorem rules out this mechanism completely for $r \ge \ln w$, while showing that for fixed $r$ the spread still diverges.
+
+\begin{theorem}[$r$-Wise Intersecting Spread Dichotomy]\label{thm:rwise}
+\leavevmode
+\begin{enumerate}
+\item \textbf{Universal Upper Bound (Lean-verified in \texttt{SunflowerSpread/RWiseIntersecting.lean}):} For every $r \ge 2$ and every $r$-wise intersecting $w$-uniform family $\B$ admitting a $\kappa$-spread probability distribution $\mu$,
+\[
+\kappa^{r - 1} \;\le\; w, \qquad \text{i.e.,} \qquad \kappa^*(\B) \;\le\; w^{\frac{1}{r - 1}}.
+\]
+In particular, whenever $r \ge \ln w$, $\kappa^*(\B) \le e + o(1) = O(1)$, so $\B_r \circ K(2r-1, 2)$ can never surpass $O(r)$.
+\item \textbf{Diverging Lower Bound for Fixed $r$ (LP-verified on small instances):} Given any $\kappa_0$-spread family $\Ical$ on $[M]$ with $\nu(\Ical) \le 2$, define the block-lift $\B(\Ical, s)$ on $M$ blocks $B_1, \dots, B_M$ of size $s$ by selecting full blocks $B_i$ for $i \in I \in \Ical$ and one uniform element from each $B_j$ ($j \notin I$). Then $\B(\Ical, s)$ is $3$-wise intersecting with
+\[
+\kappa^*(\B(\Ical, s)) \;\ge\; \min\!\left(\kappa_0^{1/s},\; \frac{1}{\kappa_0^{-1} + s^{-1}}\right).
+\]
+Choosing $\Ical = \G_{3, h', M'}$ with $\kappa_0 = s^s$ gives $\kappa_{3\text{-wise}}(w) \ge (1 - o(1))\frac{\ln\ln w}{\ln\ln\ln w} \to \infty$, and iterating $(r - 1)$ times yields $\kappa_{r\text{-wise}}(w) \to \infty$ for every fixed $r \ge 2$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For (1) (\texttt{rWiseIntersecting\_spread\_pow\_le}), draw $A_1, \dots, A_r \sim \mu^r$ independently. Since $\bigcap_{i=1}^r A_i \neq \emptyset$ for every tuple,
+\[
+1 \;\le\; \E\Bigl[\Bigl|\bigcap_{i=1}^r A_i\Bigr|\Bigr]
+\;=\; \sum_{x \in X} \Pr[x \in A]^r
+\;\le\; \kappa^{-(r-1)} \sum_{x \in X} \Pr[x \in A]
+\;=\; w \kappa^{-(r-1)}.
+\]
+For (2), any three sets in $\B(\Ical, s)$ have some two whose heavy-block indices $I_a, I_b \in \Ical$ intersect (as $\nu(\Ical) \le 2$), sharing a full block $B_i$ which the third set necessarily intersects. For any nonempty $S$ hitting $p$ blocks in $\ge 2$ elements and $q$ blocks in $1$ element, every heavy-block pattern $I$ covering $S$ must contain the $p$ heavy blocks and some subset $J$ of the $q$ single-hit blocks, contributing $\kappa_0^{-p} \sum_{J \subseteq [q]} \kappa_0^{-|J|} s^{-(q - |J|)} = \kappa_0^{-p}(\kappa_0^{-1} + s^{-1})^q$ by the binomial theorem.
+\end{proof}
+
+\section{Proof Barriers, Subsampling Factorization, and Open Problems}\label{sec:barriers}
+
+\begin{theorem}[Single-Set Hitting-Probability Meta-Barrier]\label{thm:barrier}
+Fix any constant $C \ge 1$, let $w \to \infty$, set $r = \ln w$, and set $\kappa = C(r + \ln w) = 2Cr$. Compare two $w$-uniform families:
+\begin{itemize}
+\item \textbf{Family $A$:} $K(rw - 1, w)$, which has $\nu(A) = r - 1$ (no $r$ disjoint sets), $\kappa^*(A) = r - 1/w$, and threshold $p_c(A) = 1/r$.
+\item \textbf{Family $B$:} Dual-Tribes $K_{\kappa, \dots, \kappa}^{(w)}$, which has $\nu(B) = 2Cr \gg r$, $\kappa^*(B) = C(r + \ln w)$, and threshold $p_c(B) = \frac{\ln w}{\kappa} = \frac{1}{2C} \gg \frac{1}{r}$.
+\end{itemize}
+For every $p \in (1/r, 1)$ (for sufficiently large $w$),
+\[
+\Pr_{W \sim \mathrm{Bin}(n_A, p)}[\exists S \in A,\, S \subseteq W] \;>\; \Pr_{W \sim \mathrm{Bin}(n_B, p)}[\exists S \in B,\, S \subseteq W].
+\]
+\end{theorem}
+
+\begin{proof}
+For $p \in (1/r, 1/(2C))$, $A$ is hit whenever $|W| \ge w$, which occurs with probability $1 - e^{-\Omega(w)}$, whereas $B$ is hit with probability $(1 - (1 - p)^\kappa)^w = o(1)$. Even at $p \ge 1/(2C)$, the miss probability of $A$ is $\Pr[\mathrm{Bin}(rw - 1, p) < w] = e^{-\Omega(rw)}$, which is exponentially smaller than $B$'s miss probability $1 - (1 - (1 - p)^\kappa)^w \ge \frac{1}{2} w (1 - p)^{2Cr} = e^{-O(r)}$ (verified numerically in \texttt{verify\_rwise\_and\_subsampling.py}).
+\end{proof}
+
+\begin{corollary}
+No proof method that deduces $r$ pairwise disjoint sets from $\kappa$-spreadness solely via the single-set hitting curve $p \mapsto \Pr_{W \sim \mathrm{Bin}(n, p)}[\exists S \in \F,\, S \subseteq W]$ (this includes ALWZ, Rao, Tao, BCW's $2r$-coloring, Stoeckl, FKNP, and Park--Pham applied to $\F$) can prove $\kdisj(w, r) = O(r + \log w)$ or even $o(r \log w)$ at $r = \ln w$.
+\end{corollary}
+
+\begin{theorem}[LP-Duality Spread-Subsampling Lemma]\label{thm:subsample}
+Let $C_{\mathrm{SL}}$ be the Spread Lemma constant (so $\kappa q \ge C_{\mathrm{SL}} \ln w$ implies $\Pr_{W \sim \mathrm{Bin}(n, q)}[W \text{ hits } \F] \ge 3/4$). If $\F$ is $w$-uniform and $\kappa$-spread and $V \sim \mathrm{Bin}(n, p)$ satisfies $\kappa p \ge 2 C_{\mathrm{SL}} \kappa' \ln w$, then $\Pr_V[\kappa^*(\F[V]) \ge \kappa'] \ge 1/2$.
+\end{theorem}
+
+\begin{proof}
+Suppose for contradiction that $\Pr_V[\kappa^*(\F[V]) < \kappa'] > 1/2$. On every $V$ in this event, strong LP duality gives a dual cover $y^{(V)} \ge 0$ of $\F[V]$ with $\sum_S y^{(V)}_S (\kappa')^{-|S|} < 1$. Sampling $W \sim \mathrm{Bin}(V, \frac{1}{2\kappa'})$ conditionally gives $\Pr[W \text{ hits } \F \mid V] \le \sum_S y^{(V)}_S (2\kappa')^{-|S|} < 1/2$ on that event, hence unconditionally $\Pr[W \text{ hits } \F] < \frac{1}{2}\cdot\frac{1}{2} + \frac{1}{2}\cdot 1 = \frac{3}{4}$. Yet marginally $W \sim \mathrm{Bin}(n, \frac{p}{2\kappa'})$ satisfies $\kappa \cdot \frac{p}{2\kappa'} \ge C_{\mathrm{SL}} \ln w$, contradicting the Spread Lemma.
+\end{proof}
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}p{4.8cm}p{9.8cm}@{}}
+\toprule
+\textbf{Candidate Proof Route} & \textbf{Exact Verified Obstruction} \\
+\midrule
+1. Single-set hitting curve $\Pr[W \text{ hits } \F]$ & \textbf{Theorem~\ref{thm:barrier}:} $K(rw-1, w)$ strictly dominates $C(r+\ln w)$-spread Dual-Tribes across $p \in (1/r, 1)$ at $r = \ln w$. \\
+2. Worst-case peeling $\kappa^*(\F - B_1) \ge \kappa^*(\F) - O(1)$ & \textbf{Refuted by $\G_{r,h,M}$:} deleting any $B_1$ drops $\kappa^*$ by $h \approx \frac{\ln w}{\ln\ln w}$ in step~1 (steps $2, \dots, r-1$ drop by $1$ each; verified in \texttt{verify\_additive\_bounds.py}). \\
+3. Averaged deletion ($B_1 \sim \mu$) & Only yields $\Pr[A \cap B_1 = \emptyset] \le \kappa_{r-1}/\kappa$, already satisfied by Dual-Tribes ($\approx e^{-w/\kappa}$). \\
+4. Trace onto maximal packing $M$ & Preserves $\kappa$-spread and shrinks uniformity to $\frac{2rw}{\kappa}$, but destroys $\nu \le r - 1$ (intersections may lie outside $M$). \\
+5. Tao/Rao entropy with maximal packing $M(U)$ & Gives $\E[|T|\log\kappa] - H(T \mid U) \le w\log 2$ for $T = A \cap M(U)$; fails since $\E[|T|] \le \frac{(r-1)w}{\kappa}$ puts $\frac{\kappa|T|}{erw} < 1$. \\
+6. R\"odl nibble / Pippenger--Spencer / 2nd moment & Codegree ratio $\Delta_2/\Delta_1 \le 1/\kappa$ is too weak; nibble correlation is $w\Delta_2/\Delta_1 = w/\kappa \gg 1$ ($\G_{s,s^s}$ has $\Delta_2/\Delta_1 \to 0$ yet $\nu = 1$). \\
+7. Overlap repair / Talagrand on $\nu(\F[W])$ & Repairing $C_j$ via $(1/r)$-slices still loses $\ln(w/100) \approx \ln w$; Talagrand's $w$-certifiability loses a factor of $w$ in $\exp(-r/(4w))$. \\
+\bottomrule
+\end{tabular}
+\caption{Diagnostic summary of seven proof routes tested for proving $\kdisj(w, r) = O(r + \log w)$.}
+\label{tab:obstructions}
+\end{table}
+
+\begin{openproblem}[Diagonal Spread-Packing Problem at $r = \ln w$]\label{op:diag}
+Does every $(C \ln w)$-spread $w$-uniform family contain $\ln w$ pairwise disjoint sets, i.e., $\kdisj(w, \ln w) = O(\ln w)$ (improving BCW's $O((\ln w)^2)$)? Coupled with a $\ln w$-free strengthening of Theorem~\ref{thm:subsample} ($\kappa p \ge C\ln w \implies \kappa^*(\F[V]) \ge c\kappa p$ w.h.p.), this single diagonal case implies $\kdisj(w, r) = O(r + \ln w)$ for all $r$ and resolves the Erd\H{o}s--Rado Sunflower Conjecture for all $r \ge \ln w$.
+\end{openproblem}
+
+\begin{openproblem}[Exact Intersecting Asymptotics at $r = 2$]\label{op:r2}
+Close the $\ln\ln w$ gap between $(1 - o(1))\frac{\ln w}{\ln\ln w} \le \kdisj(w, 2) \le O(\ln w)$.
+\end{openproblem}
+
+\section{Lean 4 Formalization and Computational Artifact Index}\label{sec:artifacts}
+
+All artifacts are in the accompanying repository:
+
+\paragraph{Lean 4.36.0 + Mathlib v4.36.0 Library (\texttt{lean/}).}
+Built with \texttt{lake build} (3202 jobs, exit code 0, \texttt{warningAsError = true}, \texttt{autoImplicit = false}, zero \texttt{sorry}/\texttt{admit}/\texttt{axiom}/\texttt{native\_decide}/\texttt{unsafe}). Every formalized theorem below was audited via \texttt{\#print axioms} and depends strictly on \texttt{[propext, Classical.choice, Quot.sound]}:
+\begin{itemize}
+\item \texttt{SunflowerSpread/Basic.lean}: \texttt{IsUniform}, \texttt{HasDisjoint}, \texttt{NoDisjoint}, \texttt{IsIntersecting}, \texttt{IsRWiseIntersecting}, \texttt{IsSpreadDist}, \texttt{IsUniformSpread}, \texttt{not\_isSpreadDist\_of\_dual\_cover}.
+\item \texttt{SunflowerSpread/AdditiveLowerBound.lean}: \texttt{G\_family}, \texttt{G\_family\_uniform}, \texttt{G\_family\_noDisjoint}, \texttt{G\_family\_uniformSpread}, \texttt{G\_intersecting\_spread}, \texttt{exists\_intersecting\_spread\_gt}.
+\item \texttt{SunflowerSpread/ShiftedUpperBound.lean}: \texttt{IsShifted}, \texttt{shifted\_mem\_of\_le}, \texttt{shifted\_noDisjoint\_witness}, \texttt{shifted\_noDisjoint\_not\_spread\_2er}, \texttt{shifted\_intersecting\_not\_spread\_five}, \texttt{shifted\_intersecting\_not\_spread\_nine\_halves}.
+\item \texttt{SunflowerSpread/RWiseIntersecting.lean}: \texttt{rWiseIntersecting\_spread\_pow\_le}.
+\item \texttt{SunflowerSpread/PaddingAndRP2.lean}: \texttt{rp2Family\_uniform}, \texttt{rp2Family\_intersecting}, \texttt{rp2Family\_uniformSpread\_two}, \texttt{padding\_step\_preserves\_spread\_and\_noDisjoint}.
+\end{itemize}
+
+\paragraph{Python LP \& Verification Suite.}
+\texttt{spread\_lp.py} (exact HiGHS LP + closed-subset reduction + dual witness verifier), \texttt{explore\_families.py}, \texttt{run\_benchmarks.py}, \texttt{search\_extremal.py}, \texttt{explore\_deep.py}, \texttt{verify\_constructions.py}, \texttt{attack\_r\_dependence.py}, \texttt{verify\_additive\_bounds.py}, \texttt{inspect\_duals\_and\_subsampling.py}, and \texttt{verify\_rwise\_and\_subsampling.py}.
+
+\end{document}

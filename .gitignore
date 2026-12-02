@@ -1,0 +1,27 @@
+# Lean / Lake build outputs
+lean/.lake/
+.lake/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.bbl
+*.blg
+
+# OS / editor noise
+.DS_Store
+.vscode/
+*.swp
+*~
